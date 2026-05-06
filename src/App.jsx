@@ -2,10 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { 
   Home, Stethoscope, History, Activity, List, Settings, 
   FileText, LogOut, User as UserIcon, Plus, Edit, Trash2, CheckSquare,
-  Menu, X, Loader2
+  Menu, X, Loader2, XCircle
 } from 'lucide-react';
 
-// GANTI TEKS DI BAWAH INI DENGAN URL APPS SCRIPT ANDA
+// GANTI TEKS DI BAWAH INI DENGAN URL APPS SCRIPT ATAU API ANDA
 const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw2MtawMclrJYTISI1elUd3ck8rsW6_OvDsO04unKYQSAOMiuQAuKZEt-ObA7HG_C_uEA/exec";
 
 // --- DATA AWAL (MOCK DATABASE) ---
@@ -28,7 +28,6 @@ const initialSymptoms = [
   { id: 'G08', name: 'Tubuh mudah lelah / Lemas' }
 ];
 
-// Aturan: Menghubungkan Penyakit, Gejala, MB (Measure of Belief), dan MD (Measure of Disbelief)
 const initialRules = [
   { id: 'R01', diseaseId: 'P01', symptomId: 'G01', mb: 0.8, md: 0.2 },
   { id: 'R02', diseaseId: 'P01', symptomId: 'G02', mb: 0.9, md: 0.1 },
@@ -56,13 +55,13 @@ export default function App() {
   const [rules, setRules] = useState(initialRules);
   const [history, setHistory] = useState([]);
 
-  // Responsive Sidebar State
+  // Responsive & Modal States
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [modalConfig, setModalConfig] = useState({ isOpen: false, type: '', action: '', data: null });
 
-  // --- FETCH DATA DARI GOOGLE SHEETS ---
+  // --- FETCH DATA DARI DATABASE ---
   useEffect(() => {
-    // Validasi sederhana agar tidak fetch jika URL masih placeholder
-    if (SCRIPT_URL && !SCRIPT_URL.includes("https://script.google.com/macros/s/AKfycbw2MtawMclrJYTISI1elUd3ck8rsW6_OvDsO04unKYQSAOMiuQAuKZEt-ObA7HG_C_uEA/exec")) {
+    if (SCRIPT_URL && !SCRIPT_URL.includes("MASUKKAN_URL")) {
       setIsLoading(true);
       fetch(SCRIPT_URL)
         .then(res => {
@@ -78,26 +77,73 @@ export default function App() {
           setIsLoading(false);
         })
         .catch(err => {
-          console.error("Kesalahan fetch Google Sheets:", err);
+          console.error("Kesalahan fetch Database:", err);
           setIsLoading(false);
         });
     }
   }, []);
 
-  // Auth States
+  // Sync Ke Database (Helper Function)
+  const syncToDatabase = (action, payloadData) => {
+    if (SCRIPT_URL && !SCRIPT_URL.includes("MASUKKAN_URL")) {
+      fetch(SCRIPT_URL, {
+        method: 'POST',
+        body: JSON.stringify({ action: action, data: payloadData })
+      }).catch(err => console.error("Gagal sinkronisasi DB:", err));
+    }
+  };
+
+  // --- CRUD HANDLERS ---
+  const handleSaveData = (formData) => {
+    const { type, action } = modalConfig;
+    let targetState, setTargetState;
+
+    if (type === 'disease') { targetState = diseases; setTargetState = setDiseases; }
+    else if (type === 'symptom') { targetState = symptoms; setTargetState = setSymptoms; }
+    else if (type === 'rule') { targetState = rules; setTargetState = setRules; }
+
+    if (action === 'add') {
+      setTargetState([...targetState, formData]);
+      syncToDatabase(`add_${type}`, formData);
+    } else if (action === 'edit') {
+      setTargetState(targetState.map(item => item.id === formData.id ? formData : item));
+      syncToDatabase(`edit_${type}`, formData);
+    }
+    setModalConfig({ isOpen: false, type: '', action: '', data: null });
+  };
+
+  const handleDeleteData = (type, id) => {
+    if (!window.confirm("Apakah Anda yakin ingin menghapus data ini?")) return;
+
+    if (type === 'disease') {
+      setDiseases(diseases.filter(d => d.id !== id));
+    } else if (type === 'symptom') {
+      setSymptoms(symptoms.filter(s => s.id !== id));
+    } else if (type === 'rule') {
+      setRules(rules.filter(r => r.id !== id));
+    } else if (type === 'history') {
+      setHistory(history.filter(h => h.id !== id));
+    }
+
+    syncToDatabase(`delete_${type}`, { id });
+  };
+
+  const openModal = (type, action, data = null) => {
+    setModalConfig({ isOpen: true, type, action, data });
+  };
+
+
+  // --- AUTH STATES & FUNCTIONS ---
   const [authMode, setAuthMode] = useState('user-login'); 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  
-  // Navigation State
   const [activeTab, setActiveTab] = useState('dashboard');
 
   const handleTabChange = (tab) => {
     setActiveTab(tab);
-    setIsMobileMenuOpen(false); // Tutup menu saat berpindah tab di mobile
+    setIsMobileMenuOpen(false); 
   };
 
-  // --- AUTH FUNCTIONS ---
   const handleLogin = (e, role) => {
     e.preventDefault();
     const foundUser = usersDb.find(u => u.username === username && u.password === password && u.role === role);
@@ -123,14 +169,7 @@ export default function App() {
     handleTabChange('dashboard');
     setUsername('');
     setPassword('');
-
-    // POST: Simpan akun baru ke Google Sheets
-    if (SCRIPT_URL && !SCRIPT_URL.includes("https://script.google.com/macros/s/AKfycbw2MtawMclrJYTISI1elUd3ck8rsW6_OvDsO04unKYQSAOMiuQAuKZEt-ObA7HG_C_uEA/exec")) {
-      fetch(SCRIPT_URL, {
-        method: 'POST',
-        body: JSON.stringify({ action: 'register', data: newUser })
-      }).catch(err => console.error("Gagal menyimpan ke DB:", err));
-    }
+    syncToDatabase('register', newUser);
   };
 
   const handleLogout = () => {
@@ -138,6 +177,7 @@ export default function App() {
     setAuthMode('user-login');
     setIsMobileMenuOpen(false);
   };
+
 
   // --- UI COMPONENTS: AUTH ---
   if (!user) {
@@ -236,7 +276,7 @@ export default function App() {
 
   // --- MAIN LAYOUT ---
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col md:flex-row">
+    <div className="min-h-screen bg-gray-50 flex flex-col md:flex-row font-sans">
       
       {/* Mobile Top Header */}
       <div className="md:hidden bg-blue-900 text-white p-4 flex justify-between items-center shadow-md z-30">
@@ -368,14 +408,7 @@ export default function App() {
               const newHistory = { ...result, id: Date.now(), userId: user.username, date: new Date().toLocaleDateString('id-ID') };
               setHistory([...history, newHistory]);
               handleTabChange('riwayat');
-
-              // POST: Simpan riwayat diagnosis ke Google Sheets
-              if (SCRIPT_URL && !SCRIPT_URL.includes("https://script.google.com/macros/s/AKfycbw2MtawMclrJYTISI1elUd3ck8rsW6_OvDsO04unKYQSAOMiuQAuKZEt-ObA7HG_C_uEA/exec")) {
-                fetch(SCRIPT_URL, {
-                  method: 'POST',
-                  body: JSON.stringify({ action: 'addHistory', data: newHistory })
-                }).catch(err => console.error("Gagal menyimpan ke DB:", err));
-              }
+              syncToDatabase('addHistory', newHistory);
             }} 
           />
         )}
@@ -385,27 +418,60 @@ export default function App() {
         {activeTab === 'penyakit' && user.role === 'admin' && (
           <AdminTable 
             title="Data Penyakit" 
+            type="disease"
             data={diseases} 
             columns={[
               {key: 'id', label: 'Kode'}, 
               {key: 'name', label: 'Nama Penyakit'}, 
               {key: 'description', label: 'Deskripsi'}
-            ]} 
+            ]}
+            onAdd={() => openModal('disease', 'add')}
+            onEdit={(data) => openModal('disease', 'edit', data)}
+            onDelete={(id) => handleDeleteData('disease', id)}
           />
         )}
         {activeTab === 'gejala' && user.role === 'admin' && (
           <AdminTable 
             title="Data Gejala" 
+            type="symptom"
             data={symptoms} 
             columns={[
               {key: 'id', label: 'Kode'}, 
               {key: 'name', label: 'Gejala yang Dialami'}
-            ]} 
+            ]}
+            onAdd={() => openModal('symptom', 'add')}
+            onEdit={(data) => openModal('symptom', 'edit', data)}
+            onDelete={(id) => handleDeleteData('symptom', id)}
           />
         )}
-        {activeTab === 'aturan' && user.role === 'admin' && <AdminRules rules={rules} diseases={diseases} symptoms={symptoms} />}
-        {activeTab === 'laporan' && user.role === 'admin' && <LaporanView history={history} />}
+        {activeTab === 'aturan' && user.role === 'admin' && (
+          <AdminRules 
+            rules={rules} 
+            diseases={diseases} 
+            symptoms={symptoms}
+            onAdd={() => openModal('rule', 'add')}
+            onEdit={(data) => openModal('rule', 'edit', data)}
+            onDelete={(id) => handleDeleteData('rule', id)} 
+          />
+        )}
+        {activeTab === 'laporan' && user.role === 'admin' && (
+          <LaporanView 
+            history={history} 
+            onDelete={(id) => handleDeleteData('history', id)}
+          />
+        )}
       </div>
+
+      {/* MODAL FORM UMUM (HANYA UNTUK ADMIN) */}
+      {modalConfig.isOpen && (
+        <ModalForm 
+          config={modalConfig} 
+          diseases={diseases} 
+          symptoms={symptoms}
+          onClose={() => setModalConfig({ ...modalConfig, isOpen: false })}
+          onSave={handleSaveData}
+        />
+      )}
     </div>
   );
 }
@@ -482,10 +548,9 @@ function DiagnosisView({ symptoms, diseases, rules, onSave }) {
       diseaseRules.forEach(rule => {
         if (selectedSymptoms[rule.symptomId] > 0) {
           const userCF = selectedSymptoms[rule.symptomId];
-          const expertCF = rule.mb - rule.md; 
+          const expertCF = parseFloat(rule.mb) - parseFloat(rule.md); 
           const cfSymptom = expertCF * userCF;
           
-          // Rumus CF Gabungan untuk kombinasi Evidence paralel
           cfCombine = cfCombine + cfSymptom * (1 - cfCombine);
         }
       });
@@ -545,7 +610,7 @@ function DiagnosisView({ symptoms, diseases, rules, onSave }) {
             
             <h4 className="font-bold text-blue-900 mt-4 mb-2">Saran Penanganan Awal:</h4>
             <ul className="list-disc pl-5 text-blue-800 space-y-1 text-sm sm:text-base">
-              {result.disease.suggestions.split('. ').filter(s => s).map((s, i) => (
+              {result.disease.suggestions?.split('. ').filter(s => s).map((s, i) => (
                 <li key={i}>{s}</li>
               ))}
             </ul>
@@ -636,12 +701,12 @@ function RiwayatView({ history }) {
 }
 
 // --- MODULE: ADMIN TABLES ---
-function AdminTable({ title, data, columns }) {
+function AdminTable({ title, type, data, columns, onAdd, onEdit, onDelete }) {
   return (
     <div className="bg-white rounded-xl shadow-sm border border-gray-200">
       <div className="p-4 sm:p-6 border-b flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <h2 className="font-bold text-lg text-gray-800">{title}</h2>
-        <button className="w-full sm:w-auto bg-blue-600 text-white px-4 py-2 rounded-md font-medium text-sm hover:bg-blue-700 flex items-center justify-center">
+        <button onClick={onAdd} className="w-full sm:w-auto bg-blue-600 text-white px-4 py-2 rounded-md font-medium text-sm hover:bg-blue-700 flex items-center justify-center transition">
           <Plus size={16} className="mr-1" /> Tambah Data
         </button>
       </div>
@@ -654,19 +719,23 @@ function AdminTable({ title, data, columns }) {
             </tr>
           </thead>
           <tbody>
-            {data.map((row, i) => (
-              <tr key={i} className="border-b hover:bg-gray-50 text-sm sm:text-base">
-                {columns.map(col => (
-                  <td key={col.key} className="p-4 text-gray-700">
-                    {row[col.key] && row[col.key].length > 60 ? row[col.key].substring(0, 60) + '...' : row[col.key]}
+            {data.length === 0 ? (
+               <tr><td colSpan={columns.length + 1} className="p-4 text-center text-gray-500">Data masih kosong.</td></tr>
+            ) : (
+              data.map((row, i) => (
+                <tr key={i} className="border-b hover:bg-gray-50 text-sm sm:text-base">
+                  {columns.map(col => (
+                    <td key={col.key} className="p-4 text-gray-700">
+                      {row[col.key] && row[col.key].length > 60 ? row[col.key].substring(0, 60) + '...' : row[col.key]}
+                    </td>
+                  ))}
+                  <td className="p-4 text-right whitespace-nowrap">
+                    <button onClick={() => onEdit(row)} className="text-blue-600 hover:text-blue-800 mr-3 p-1 transition"><Edit size={18} /></button>
+                    <button onClick={() => onDelete(row.id)} className="text-red-600 hover:text-red-800 p-1 transition"><Trash2 size={18} /></button>
                   </td>
-                ))}
-                <td className="p-4 text-right whitespace-nowrap">
-                  <button className="text-blue-600 hover:text-blue-800 mr-3 p-1"><Edit size={18} /></button>
-                  <button className="text-red-600 hover:text-red-800 p-1"><Trash2 size={18} /></button>
-                </td>
-              </tr>
-            ))}
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>
@@ -674,12 +743,12 @@ function AdminTable({ title, data, columns }) {
   );
 }
 
-function AdminRules({ rules, diseases, symptoms }) {
+function AdminRules({ rules, diseases, symptoms, onAdd, onEdit, onDelete }) {
   return (
     <div className="bg-white rounded-xl shadow-sm border border-gray-200">
       <div className="p-4 sm:p-6 border-b flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <h2 className="font-bold text-lg text-gray-800">Basis Aturan (Certainty Factor)</h2>
-        <button className="w-full sm:w-auto bg-blue-600 text-white px-4 py-2 rounded-md font-medium text-sm hover:bg-blue-700 flex items-center justify-center">
+        <button onClick={onAdd} className="w-full sm:w-auto bg-blue-600 text-white px-4 py-2 rounded-md font-medium text-sm hover:bg-blue-700 flex items-center justify-center transition">
           <Plus size={16} className="mr-1" /> Tambah Aturan
         </button>
       </div>
@@ -696,23 +765,27 @@ function AdminRules({ rules, diseases, symptoms }) {
             </tr>
           </thead>
           <tbody>
-            {rules.map((rule, i) => {
-              const dName = diseases.find(d => d.id === rule.diseaseId)?.name || rule.diseaseId;
-              const sName = symptoms.find(s => s.id === rule.symptomId)?.name || rule.symptomId;
-              return (
-                <tr key={i} className="border-b hover:bg-gray-50 text-sm">
-                  <td className="p-4 text-gray-700 font-medium whitespace-nowrap">{dName}</td>
-                  <td className="p-4 text-gray-600 min-w-[200px]">[{rule.symptomId}] {sName}</td>
-                  <td className="p-4 text-gray-700 text-center">{rule.mb}</td>
-                  <td className="p-4 text-gray-700 text-center">{rule.md}</td>
-                  <td className="p-4 text-gray-700 text-center font-bold">{(rule.mb - rule.md).toFixed(2)}</td>
-                  <td className="p-4 text-right whitespace-nowrap">
-                    <button className="text-blue-600 hover:text-blue-800 mr-3"><Edit size={18} /></button>
-                    <button className="text-red-600 hover:text-red-800"><Trash2 size={18} /></button>
-                  </td>
-                </tr>
-              )
-            })}
+            {rules.length === 0 ? (
+               <tr><td colSpan="6" className="p-4 text-center text-gray-500">Aturan masih kosong.</td></tr>
+            ) : (
+              rules.map((rule, i) => {
+                const dName = diseases.find(d => d.id === rule.diseaseId)?.name || rule.diseaseId;
+                const sName = symptoms.find(s => s.id === rule.symptomId)?.name || rule.symptomId;
+                return (
+                  <tr key={i} className="border-b hover:bg-gray-50 text-sm">
+                    <td className="p-4 text-gray-700 font-medium whitespace-nowrap">{dName}</td>
+                    <td className="p-4 text-gray-600 min-w-[200px]">[{rule.symptomId}] {sName}</td>
+                    <td className="p-4 text-gray-700 text-center">{rule.mb}</td>
+                    <td className="p-4 text-gray-700 text-center">{rule.md}</td>
+                    <td className="p-4 text-gray-700 text-center font-bold">{(rule.mb - rule.md).toFixed(2)}</td>
+                    <td className="p-4 text-right whitespace-nowrap">
+                      <button onClick={() => onEdit(rule)} className="text-blue-600 hover:text-blue-800 mr-3 transition"><Edit size={18} /></button>
+                      <button onClick={() => onDelete(rule.id)} className="text-red-600 hover:text-red-800 transition"><Trash2 size={18} /></button>
+                    </td>
+                  </tr>
+                )
+              })
+            )}
           </tbody>
         </table>
       </div>
@@ -720,7 +793,7 @@ function AdminRules({ rules, diseases, symptoms }) {
   );
 }
 
-function LaporanView({ history }) {
+function LaporanView({ history, onDelete }) {
   return (
     <div className="bg-white rounded-xl shadow-sm border border-gray-200">
       <div className="p-4 sm:p-6 border-b flex justify-between items-center">
@@ -752,14 +825,133 @@ function LaporanView({ history }) {
                     </span>
                   </td>
                   <td className="p-4 flex justify-end gap-2 whitespace-nowrap">
-                    <button className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1 rounded text-sm transition">Detail</button>
-                    <button className="bg-red-100 hover:bg-red-200 text-red-600 px-3 py-1 rounded text-sm transition">Hapus</button>
+                    <button onClick={() => onDelete(h.id)} className="bg-red-100 hover:bg-red-200 text-red-600 px-3 py-1 rounded text-sm transition">Hapus</button>
                   </td>
                 </tr>
               ))
             )}
           </tbody>
         </table>
+      </div>
+    </div>
+  );
+}
+
+// --- MODULE: DYNAMIC MODAL FORM ---
+function ModalForm({ config, diseases, symptoms, onClose, onSave }) {
+  const [formData, setFormData] = useState({});
+
+  // Setup form fields and initial state based on action/type
+  useEffect(() => {
+    if (config.action === 'edit' && config.data) {
+      setFormData(config.data);
+    } else {
+      // Setup empty state for new items
+      const newId = `NEW-${Date.now().toString().slice(-4)}`; // Simple ID generator
+      if (config.type === 'disease') setFormData({ id: newId, name: '', description: '', suggestions: '' });
+      if (config.type === 'symptom') setFormData({ id: newId, name: '' });
+      if (config.type === 'rule') setFormData({ id: newId, diseaseId: diseases[0]?.id || '', symptomId: symptoms[0]?.id || '', mb: 0, md: 0 });
+    }
+  }, [config, diseases, symptoms]);
+
+  const handleChange = (e) => {
+    setFormData({ ...formData, [e.target.name]: e.target.value });
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    onSave(formData);
+  };
+
+  const title = `${config.action === 'add' ? 'Tambah' : 'Edit'} ${config.type === 'disease' ? 'Penyakit' : config.type === 'symptom' ? 'Gejala' : 'Aturan'}`;
+
+  return (
+    <div className="fixed inset-0 bg-black/60 z-[100] flex items-center justify-center p-4 sm:p-6">
+      <div className="bg-white rounded-xl shadow-2xl w-full max-w-lg flex flex-col max-h-[95vh] sm:max-h-[90vh] animate-in fade-in zoom-in duration-200">
+        
+        {/* Modal Header (Fixed/Sticky) */}
+        <div className="flex justify-between items-center p-4 sm:p-5 border-b bg-gray-50 shrink-0 rounded-t-xl">
+          <h2 className="font-bold text-lg sm:text-xl text-gray-800">{title}</h2>
+          <button type="button" onClick={onClose} className="text-gray-400 hover:text-red-500 transition focus:outline-none rounded-full p-1 hover:bg-red-50">
+            <XCircle size={24} />
+          </button>
+        </div>
+        
+        {/* Area Form dengan Scroll Internal */}
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 overflow-hidden">
+          
+          {/* Scrollable Content Area */}
+          <div className="p-4 sm:p-6 space-y-4 overflow-y-auto">
+            
+            {/* Form Fields untuk Penyakit */}
+            {config.type === 'disease' && (
+              <>
+                <div><label className="block text-sm font-bold text-gray-700 mb-1">Kode ID</label>
+                  <input required name="id" value={formData.id || ''} onChange={handleChange} className="w-full border p-2.5 rounded-md bg-gray-100 text-sm sm:text-base focus:outline-none" readOnly={config.action === 'edit'} />
+                </div>
+                <div><label className="block text-sm font-bold text-gray-700 mb-1">Nama Penyakit</label>
+                  <input required name="name" value={formData.name || ''} onChange={handleChange} className="w-full border p-2.5 rounded-md focus:ring-2 focus:ring-blue-500 outline-none text-sm sm:text-base" />
+                </div>
+                <div><label className="block text-sm font-bold text-gray-700 mb-1">Deskripsi</label>
+                  <textarea required name="description" value={formData.description || ''} onChange={handleChange} rows="3" className="w-full border p-2.5 rounded-md focus:ring-2 focus:ring-blue-500 outline-none text-sm sm:text-base resize-y min-h-[80px]"></textarea>
+                </div>
+                <div><label className="block text-sm font-bold text-gray-700 mb-1">Saran Penanganan</label>
+                  <textarea required name="suggestions" value={formData.suggestions || ''} onChange={handleChange} rows="3" className="w-full border p-2.5 rounded-md focus:ring-2 focus:ring-blue-500 outline-none text-sm sm:text-base resize-y min-h-[80px]"></textarea>
+                </div>
+              </>
+            )}
+
+            {/* Form Fields untuk Gejala */}
+            {config.type === 'symptom' && (
+              <>
+                <div><label className="block text-sm font-bold text-gray-700 mb-1">Kode ID</label>
+                  <input required name="id" value={formData.id || ''} onChange={handleChange} className="w-full border p-2.5 rounded-md bg-gray-100 text-sm sm:text-base focus:outline-none" readOnly={config.action === 'edit'} />
+                </div>
+                <div><label className="block text-sm font-bold text-gray-700 mb-1">Nama Gejala</label>
+                  <input required name="name" value={formData.name || ''} onChange={handleChange} className="w-full border p-2.5 rounded-md focus:ring-2 focus:ring-blue-500 outline-none text-sm sm:text-base" />
+                </div>
+              </>
+            )}
+
+            {/* Form Fields untuk Aturan */}
+            {config.type === 'rule' && (
+              <>
+                <div><label className="block text-sm font-bold text-gray-700 mb-1">Kode Rule</label>
+                  <input required name="id" value={formData.id || ''} onChange={handleChange} className="w-full border p-2.5 rounded-md bg-gray-100 text-sm sm:text-base focus:outline-none" readOnly={config.action === 'edit'} />
+                </div>
+                <div><label className="block text-sm font-bold text-gray-700 mb-1">Penyakit</label>
+                  <select required name="diseaseId" value={formData.diseaseId || ''} onChange={handleChange} className="w-full border p-2.5 rounded-md focus:ring-2 focus:ring-blue-500 outline-none text-sm sm:text-base bg-white">
+                    {diseases.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                </div>
+                <div><label className="block text-sm font-bold text-gray-700 mb-1">Gejala</label>
+                  <select required name="symptomId" value={formData.symptomId || ''} onChange={handleChange} className="w-full border p-2.5 rounded-md focus:ring-2 focus:ring-blue-500 outline-none text-sm sm:text-base bg-white">
+                    {symptoms.map(s => <option key={s.id} value={s.id}>[{s.id}] {s.name}</option>)}
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div><label className="block text-sm font-bold text-gray-700 mb-1">Nilai MB (0.0 - 1.0)</label>
+                    <input required type="number" step="0.1" min="0" max="1" name="mb" value={formData.mb || 0} onChange={handleChange} className="w-full border p-2.5 rounded-md focus:ring-2 focus:ring-blue-500 outline-none text-sm sm:text-base" />
+                  </div>
+                  <div><label className="block text-sm font-bold text-gray-700 mb-1">Nilai MD (0.0 - 1.0)</label>
+                    <input required type="number" step="0.1" min="0" max="1" name="md" value={formData.md || 0} onChange={handleChange} className="w-full border p-2.5 rounded-md focus:ring-2 focus:ring-blue-500 outline-none text-sm sm:text-base" />
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Modal Footer (Fixed/Sticky) */}
+          <div className="flex gap-3 p-4 sm:p-5 border-t bg-white shrink-0 mt-auto rounded-b-xl">
+            <button type="button" onClick={onClose} className="flex-1 py-2.5 sm:py-2 bg-gray-100 text-gray-700 font-bold rounded-lg hover:bg-gray-200 transition text-sm sm:text-base">
+              Batal
+            </button>
+            <button type="submit" className="flex-1 py-2.5 sm:py-2 bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 transition shadow-sm text-sm sm:text-base">
+              Simpan Data
+            </button>
+          </div>
+
+        </form>
       </div>
     </div>
   );
